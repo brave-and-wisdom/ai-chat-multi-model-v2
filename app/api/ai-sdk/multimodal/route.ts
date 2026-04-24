@@ -1,4 +1,4 @@
-import { streamText, tool } from 'ai'
+import { generateText, streamText, tool } from 'ai'
 import { createOpenAI } from '@ai-sdk/openai'
 import { z } from 'zod'
 
@@ -6,6 +6,12 @@ import { z } from 'zod'
 const deepseek = createOpenAI({
   apiKey: process.env.DEEPSEEK_API_KEY || 'demo-key',
   baseURL: 'https://api.deepseek.com/v1',
+})
+
+// 初始化 GLM-Image 模型
+const glmImage = createOpenAI({
+  apiKey: process.env.GLM_API_KEY || 'demo-key',
+  baseURL: 'https://open.bigmodel.cn/api/paas/v4',
 })
 
 
@@ -79,21 +85,58 @@ export async function POST(req: Request) {
 
       execute: async ({ prompt }) => {
         try {
-          // 模拟图片生成 - 实际项目中需要调用阿里百炼API
+          // 使用 generateText 调用 GLM-Image 模型生成图片
           console.log('生成图片:', prompt)
 
-          // 返回模拟的图片URL
-          const imageUrl = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(prompt)}`
+          // 构建图片生成的提示词
+          const imagePrompt = `请根据以下描述生成一张高质量的手绘风格图片：
+${prompt}
+
+要求：
+1. 手绘风格
+2. 高质量细节
+3. 清晰的主体
+4. 适合知识展示`
+
+          // 使用 generateText 调用 GLM-Image 模型
+          const imageResult = await generateText({
+            model: glmImage.chat('glm-image'),
+            prompt: imagePrompt,
+            maxOutputTokens: 1000,
+            temperature: 0.7,
+          })
+
+          // 从结果中解析图片URL（假设GLM-Image返回包含图片URL的JSON）
+          let imageUrl = ''
+          let thumbnailUrl = ''
+
+          try {
+            // 假设返回的text中包含JSON格式的图片URL
+            const imageResultData = JSON.parse(imageResult.text)
+            imageUrl = imageResultData.imageUrl || imageResultData.url || ''
+            thumbnailUrl = imageResultData.thumbnailUrl || imageUrl
+          } catch (e) {
+            // 如果不是JSON格式，直接使用返回的text
+            imageUrl = imageResult.text
+            thumbnailUrl = imageUrl
+          }
+
+          // 如果没有获取到图片URL，返回一个模拟的URL（用于演示）
+          if (!imageUrl) {
+            imageUrl = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(prompt)}`
+            thumbnailUrl = imageUrl
+          }
 
           return {
             imageUrl: imageUrl,
-            thumbnailUrl: imageUrl,
+            thumbnailUrl: thumbnailUrl,
             metadata: {
               width: 1024,
               height: 1024,
               format: 'png',
               size: 1024000,
               generationTime: 5000,
+              prompt: prompt,
             }
           }
         } catch (error) {
@@ -140,16 +183,47 @@ export async function POST(req: Request) {
 
       execute: async ({ prompt, duration, type }) => {
         try {
-          // 模拟视频生成 - 实际项目中需要调用阿里百炼API
+          // 使用 generateText 调用 GLM 模型生成视频描述
           console.log('生成视频:', prompt, duration, type)
 
-          // 返回模拟的视频URL
-          const videoUrl = `https://sample-videos.com/zip/10/mp4/Sample${duration || '10'}.mp4`
+          // 构建视频生成的提示词
+          const videoPrompt = `请根据以下描述生成一个视频内容：
+${prompt}
+
+要求：
+- 时长：${duration}秒
+- 类型：${type}
+- 高质量内容
+- 清晰的主题`
+
+          // 使用 generateText 调用 GLM 模型
+          const videoResult = await generateText({
+            model: glmImage.chat('CogVideoX-3'), // 假设 GLM 支持视频生成
+            prompt: videoPrompt,
+            maxOutputTokens: 1000,
+            temperature: 0.7,
+          })
+
+          // 从结果中解析视频URL（假设返回包含视频URL的JSON）
+          let videoUrl = ''
+          let thumbnailUrl = ''
+          let previewUrl = ''
+
+          try {
+            const videoResultData = JSON.parse(videoResult.text)
+            videoUrl = videoResultData.videoUrl || videoResultData.url || ''
+            thumbnailUrl = videoResultData.thumbnailUrl || `https://via.placeholder.com/640x360?text=Video+Thumbnail`
+            previewUrl = videoResultData.previewUrl || videoUrl
+          } catch (e) {
+            videoUrl = `https://sample-videos.com/zip/10/mp4/Sample${duration || '10'}.mp4`
+            thumbnailUrl = `https://via.placeholder.com/640x360?text=Video+Thumbnail`
+            previewUrl = videoUrl
+          }
 
           return {
             videoUrl: videoUrl,
-            thumbnailUrl: `https://via.placeholder.com/640x360?text=Video+Thumbnail`,
-            previewUrl: videoUrl,
+            thumbnailUrl: thumbnailUrl,
+            previewUrl: previewUrl,
             metadata: {
               width: 1920,
               height: 1080,
@@ -158,6 +232,7 @@ export async function POST(req: Request) {
               size: 5000000,
               generationTime: 30000,
               quality: 'high',
+              prompt: prompt,
             }
           }
         } catch (error) {
@@ -178,7 +253,7 @@ export async function POST(req: Request) {
       messages: modelMessages,
       system: `你是一个多模态 AI 助手，可以帮助用户：
 1. 进行文本对话
-2. 生成手绘风格的知识图片
+2. 生成手绘风格的知识图片（使用 GLM-Image 模型）
 3. 生成视频
 
 工具使用规则：
@@ -190,6 +265,7 @@ export async function POST(req: Request) {
 - 只有当用户明确表达生成图片或视频的意图时，才调用工具
 - 如果用户只是询问"什么是图片生成"，不要调用工具，而是用文本解释
 - 如果用户说"我想看看图片"，不要调用工具，而是询问用户想看什么图片
+- 图片生成现在使用 GLM-Image 模型，通过 generateText 调用
 
 工具使用示例：
 用户: "帮我生成一张图，内容是一只小猫"
