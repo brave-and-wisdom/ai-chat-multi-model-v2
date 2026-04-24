@@ -300,7 +300,6 @@ export async function POST(req: Request) {
 
 现在，根据用户的输入，决定是否需要调用工具。`,
       tools,
-      maxSteps: 1, // 限制只执行一步
     });
 
     // 返回流式响应

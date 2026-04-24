@@ -26,6 +26,10 @@ export default function MultimodalChat() {
 
   // 处理消息数据，添加 attachments 属性
   const enhancedMessages = messages.map(msg => {
+    // 调试：打印消息结构
+    console.log('Message:', JSON.stringify(msg, null, 2))
+
+
     // 尝试解析工具调用结果
     let attachments: Array<{
       type: 'image' | 'video' | 'file'
@@ -41,10 +45,12 @@ export default function MultimodalChat() {
     //     metadata: attachment.metadata || {},
     //   }))
     // }
-    // 2. 如果没有 experimental_attachments，则从 parts 中提取
-    // else if (msg.parts && Array.isArray(msg.parts)) {
+    // 2. 检查工具调用结果 (tool-result parts)
     if (msg.parts && Array.isArray(msg.parts)) {
-      attachments = msg.parts
+
+      console.log('Tool Result Parts:', JSON.stringify(msg.parts, null, 2))
+      // 先处理普通附件
+      const normalAttachments = msg.parts
         .filter((part: any): part is { type: 'image' | 'file' } =>
           part.type === 'image' || part.type === 'file'
         )
@@ -71,11 +77,78 @@ export default function MultimodalChat() {
           }
           return null
         })
-        .filter(Boolean) as Array<{
-          type: 'image' | 'video' | 'file'
-          url: string
-          metadata?: any
-        }>
+        .filter((item): item is NonNullable<typeof item> => item != null)
+
+      if (normalAttachments.length > 0) {
+        attachments = normalAttachments
+      } else {
+        // 如果没有普通附件，检查工具调用结果
+        const toolResultParts = (msg.parts.filter((part) => part.type === 'tool-result') as any[])
+        for (const toolResult of toolResultParts) {
+          const result = toolResult.result
+          if (result) {
+            // 检查 generateImage 工具结果
+            if (result.imageUrl) {
+              attachments.push({
+                type: 'image',
+                url: result.imageUrl,
+                metadata: result.metadata || {},
+              })
+            }
+            // 检查 generateVideo 工具结果
+            if (result.videoUrl) {
+              attachments.push({
+                type: 'video',
+                url: result.videoUrl,
+                metadata: result.metadata || {},
+              })
+            }
+          }
+        }
+      }
+    }
+
+    // 3. 检查 toolInvocations（某些版本的AI SDK使用此字段）
+    const msgAny = msg as any
+    if (attachments.length === 0 && msgAny.toolInvocations && Array.isArray(msgAny.toolInvocations)) {
+      for (const invocation of msgAny.toolInvocations) {
+        const result = invocation.result
+        if (result) {
+          if (result.imageUrl) {
+            attachments.push({
+              type: 'image',
+              url: result.imageUrl,
+              metadata: result.metadata || {},
+            })
+          }
+          if (result.videoUrl) {
+            attachments.push({
+              type: 'video',
+              url: result.videoUrl,
+              metadata: result.metadata || {},
+            })
+          }
+        }
+      }
+    }
+
+    // 4. 检查 direct result（某些版本的AI SDK直接返回结果对象）
+    if (attachments.length === 0 && msgAny.result) {
+      const result = msgAny.result
+      if (result.imageUrl) {
+        attachments.push({
+          type: 'image',
+          url: result.imageUrl,
+          metadata: result.metadata || {},
+        })
+      }
+      if (result.videoUrl) {
+        attachments.push({
+          type: 'video',
+          url: result.videoUrl,
+          metadata: result.metadata || {},
+        })
+      }
     }
 
     return {

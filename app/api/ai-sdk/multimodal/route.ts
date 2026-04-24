@@ -1,4 +1,4 @@
-import { generateText, streamText, tool } from 'ai'
+import { streamText, tool, Output } from 'ai'
 import { createOpenAI } from '@ai-sdk/openai'
 import { z } from 'zod'
 
@@ -8,11 +8,9 @@ const deepseek = createOpenAI({
   baseURL: 'https://api.deepseek.com/v1',
 })
 
-// 初始化 GLM-Image 模型
-const glmImage = createOpenAI({
-  apiKey: process.env.GLM_API_KEY || 'demo-key',
-  baseURL: 'https://open.bigmodel.cn/api/paas/v4',
-})
+// GLM API 配置
+const glmApiBaseUrl = 'https://open.bigmodel.cn/api/paas/v4/chat/completions'
+const glmApiKey = process.env.GLM_API_KEY || 'demo-key'
 
 
 
@@ -22,16 +20,13 @@ export async function POST(req: Request) {
 
     // 转换消息格式为模型需要的格式，处理文件
     const modelMessages = messages.map((msg: any) => {
-      // 如果消息包含文件，将文件转换为模型支持的格式
+      // 如果消息包含 parts，保留所有 types（text, file, tool-call, tool-result 等）
       if (msg.parts && msg.parts.length > 0) {
         const parts = msg.parts.map((part: any) => {
           if (part.type === 'text') {
             return { type: 'text', text: part.text }
           } else if (part.type === 'file' && part.data) {
-            // 如果是文件，返回base64编码的数据
             if (part.data instanceof File) {
-              // 这里应该将文件转换为base64，但在实际项目中应该使用流式处理
-              // 为了演示目的，我们返回一个URL
               return {
                 type: 'file',
                 data: part.data,
@@ -40,6 +35,20 @@ export async function POST(req: Request) {
                   mediaType: part.data.type,
                 }
               }
+            }
+          } else if (part.type === 'tool-call') {
+            return {
+              type: 'tool-call',
+              toolCallId: part.toolCallId,
+              toolName: part.toolName,
+              args: part.args,
+            }
+          } else if (part.type === 'tool-result') {
+            return {
+              type: 'tool-result',
+              toolCallId: part.toolCallId,
+              toolName: part.toolName,
+              result: part.result,
             }
           }
           return null
@@ -85,7 +94,7 @@ export async function POST(req: Request) {
 
       execute: async ({ prompt }) => {
         try {
-          // 使用 generateText 调用 GLM-Image 模型生成图片
+          // 使用 fetch 直接调用 GLM-Image API 生成图片
           console.log('生成图片:', prompt)
 
           // 构建图片生成的提示词
@@ -98,34 +107,76 @@ ${prompt}
 3. 清晰的主体
 4. 适合知识展示`
 
-          // 使用 generateText 调用 GLM-Image 模型
-          const imageResult = await generateText({
-            model: glmImage.chat('glm-image'),
-            prompt: imagePrompt,
-            maxOutputTokens: 1000,
-            temperature: 0.7,
-          })
-
-          // 从结果中解析图片URL（假设GLM-Image返回包含图片URL的JSON）
           let imageUrl = ''
           let thumbnailUrl = ''
 
           try {
-            // 假设返回的text中包含JSON格式的图片URL
-            const imageResultData = JSON.parse(imageResult.text)
-            imageUrl = imageResultData.imageUrl || imageResultData.url || ''
-            thumbnailUrl = imageResultData.thumbnailUrl || imageUrl
-          } catch (e) {
-            // 如果不是JSON格式，直接使用返回的text
-            imageUrl = imageResult.text
-            thumbnailUrl = imageUrl
-          }
+            // 使用 fetch 直接调用 GLM-Image API
+            const response = await fetch(glmApiBaseUrl, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${glmApiKey}`
+              },
+              body: JSON.stringify({
+                model: 'glm-image',
+                messages: [
+                  {
+                    role: 'user',
+                    content: imagePrompt
+                  }
+                ],
+                max_tokens: 1000,
+                temperature: 0.7,
+                stream: false
+              })
+            })
 
-          // 如果没有获取到图片URL，返回一个模拟的URL（用于演示）
-          if (!imageUrl) {
+            if (!response.ok) {
+              throw new Error(`GLM API request failed: ${response.status}`)
+            }
+
+            const data = await response.json()
+            console.log('GLM API response:', data)
+
+            // 从响应中提取图片URL
+            if (data.choices && data.choices[0] && data.choices[0].message) {
+              console.log('图片生成结果:', data.choices[0].message.content)
+              const content = data.choices[0].message.content
+
+              // 如果 content 是数组，取第一个元素的 url
+              if (Array.isArray(content) && content[0] && content[0].url) {
+                imageUrl = content[0].url
+                thumbnailUrl = imageUrl
+              }
+              // 如果 content 是字符串，尝试从中提取 URL
+              else if (typeof content === 'string') {
+                const urlMatch = content.match(/https:\/\/[^\s"'\]]+/)
+                if (urlMatch) {
+                  imageUrl = urlMatch[0]
+                  thumbnailUrl = imageUrl
+                }
+              }
+              // 如果 content 是对象且包含 url 属性
+              else if (typeof content === 'object' && content.url) {
+                imageUrl = content.url
+                thumbnailUrl = imageUrl
+              }
+            }
+
+            // 如果没有获取到图片URL，返回一个模拟的URL（用于演示）
+            if (!imageUrl) {
+              imageUrl = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(prompt)}`
+              thumbnailUrl = imageUrl
+            }
+          } catch (error) {
+            console.error('GLM API error:', error)
+            // 回退方案
             imageUrl = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(prompt)}`
             thumbnailUrl = imageUrl
           }
+
+          console.log('图片URL:', imageUrl)
 
           return {
             imageUrl: imageUrl,
@@ -183,7 +234,7 @@ ${prompt}
 
       execute: async ({ prompt, duration, type }) => {
         try {
-          // 使用 generateText 调用 GLM 模型生成视频描述
+          // 使用 fetch 直接调用 GLM API 生成视频描述
           console.log('生成视频:', prompt, duration, type)
 
           // 构建视频生成的提示词
@@ -196,25 +247,69 @@ ${prompt}
 - 高质量内容
 - 清晰的主题`
 
-          // 使用 generateText 调用 GLM 模型
-          const videoResult = await generateText({
-            model: glmImage.chat('CogVideoX-3'), // 假设 GLM 支持视频生成
-            prompt: videoPrompt,
-            maxOutputTokens: 1000,
-            temperature: 0.7,
-          })
-
-          // 从结果中解析视频URL（假设返回包含视频URL的JSON）
+          // 定义变量用于存储视频URL
           let videoUrl = ''
           let thumbnailUrl = ''
           let previewUrl = ''
 
           try {
-            const videoResultData = JSON.parse(videoResult.text)
-            videoUrl = videoResultData.videoUrl || videoResultData.url || ''
-            thumbnailUrl = videoResultData.thumbnailUrl || `https://via.placeholder.com/640x360?text=Video+Thumbnail`
-            previewUrl = videoResultData.previewUrl || videoUrl
-          } catch (e) {
+            // 使用 fetch 直接调用 GLM API
+            const response = await fetch(glmApiBaseUrl, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${glmApiKey}`
+              },
+              body: JSON.stringify({
+                model: 'glm-4v', // 使用支持视频生成的模型
+                messages: [
+                  {
+                    role: 'user',
+                    content: videoPrompt
+                  }
+                ],
+                max_tokens: 1000,
+                temperature: 0.7,
+                stream: false
+              })
+            })
+
+            if (!response.ok) {
+              throw new Error(`GLM API request failed: ${response.status}`)
+            }
+
+            const data = await response.json()
+
+            // 从响应中解析视频URL
+            if (data.choices && data.choices[0] && data.choices[0].message) {
+              const content = data.choices[0].message.content
+
+              // 尝试解析视频URL
+              if (typeof content === 'string') {
+                const urlMatch = content.match(/https:\/\/[^\s"'\]]+/)
+                if (urlMatch) {
+                  videoUrl = urlMatch[0]
+                  previewUrl = videoUrl
+                }
+              }
+
+              // 如果 content 是对象，尝试提取视频相关信息
+              if (typeof content === 'object') {
+                videoUrl = content.videoUrl || content.url || ''
+                thumbnailUrl = content.thumbnailUrl || `https://via.placeholder.com/640x360?text=Video+Thumbnail`
+                previewUrl = content.previewUrl || videoUrl
+              }
+            }
+
+            // 如果没有获取到视频URL，返回默认的占位符
+            if (!videoUrl) {
+              videoUrl = `https://sample-videos.com/zip/10/mp4/Sample${duration || '10'}.mp4`
+              thumbnailUrl = `https://via.placeholder.com/640x360?text=Video+Thumbnail`
+              previewUrl = videoUrl
+            }
+          } catch (error) {
+            console.error('GLM API error:', error)
+            // 回退方案
             videoUrl = `https://sample-videos.com/zip/10/mp4/Sample${duration || '10'}.mp4`
             thumbnailUrl = `https://via.placeholder.com/640x360?text=Video+Thumbnail`
             previewUrl = videoUrl
