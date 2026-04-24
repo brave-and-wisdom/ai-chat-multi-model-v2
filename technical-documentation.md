@@ -88,10 +88,18 @@ interface Message {
 
 export default function MultimodalChat() {
   const [input, setInput] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
+  const [isChatLoading, setIsChatLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   
-  const { messages, sendMessage, status, error } = useChat({
+  const {
+    messages,
+    status,
+    error,
+    sendMessage,
+    stop,
+    clearError,
+    resumeStream
+  } = useChat({
     transport: new DefaultChatTransport({
       api: '/api/ai-sdk/multimodal',
     }),
@@ -105,9 +113,15 @@ export default function MultimodalChat() {
     e.preventDefault();
     if (!input.trim()) return;
     
-    sendMessage(input);
-    setInput('');
-    setTimeout(scrollToBottom, 100);
+    setIsChatLoading(true);
+    try {
+      await sendMessage({ text: input });
+      setInput('');
+    } catch (error) {
+      console.error('Error sending message:', error);
+    } finally {
+      setIsChatLoading(false);
+    }
   };
 
   return (
@@ -188,17 +202,35 @@ export default function MultimodalChat() {
             onChange={(e) => setInput(e.target.value)}
             placeholder="输入消息..."
             className="flex-1 border rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            disabled={isLoading || isChatLoading}
+            disabled={status === 'streaming' || isChatLoading}
           />
           <button
             type="submit"
-            disabled={!input.trim() || status === 'streaming'}
+            disabled={!input.trim() || status === 'streaming' || isChatLoading}
             className="bg-blue-500 text-white px-4 py-2 rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             发送
           </button>
         </div>
       </form>
+      
+      {/* 错误恢复选项 */}
+      {error && (
+        <div className="flex justify-center space-x-2 mt-2">
+          <button
+            onClick={clearError}
+            className="text-sm text-blue-500 hover:text-blue-700"
+          >
+            清除错误
+          </button>
+          <button
+            onClick={resumeStream}
+            className="text-sm text-green-500 hover:text-green-700"
+          >
+            恢复对话
+          </button>
+        </div>
+      )}
     </div>
   );
 }

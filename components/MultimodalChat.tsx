@@ -1,37 +1,136 @@
 'use client'
 
-import { useChat } from 'ai/react'
+import { useChat } from '@ai-sdk/react'
 import { useState, useRef, useEffect } from 'react'
-
-interface Message {
-  id: string
-  role: 'user' | 'assistant'
-  content: string
-  attachments?: Array<{
-    type: 'image' | 'video'
-    url: string
-    metadata?: any
-  }>
-}
+import AttachmentCard from '@/components/ui/AttachmentCard'
+import { DefaultChatTransport } from 'ai'
 
 export default function MultimodalChat() {
-  const { messages, input, handleInputChange, handleSubmit, isLoading, error } = useChat({
-    api: '/api/ai-sdk/multimodal',
-  })
+  const {
+    messages,
+    status,
+    error,
+    sendMessage,
+    stop,
+    clearError,
+    resumeStream
+  } = useChat({
+    transport: new DefaultChatTransport({
+      api: '/api/ai-sdk/multimodal',
+    }),
+  });
 
-  // 为消息添加 attachments 属性
-  const enhancedMessages = messages.map(msg => ({
-    ...msg,
-    attachments: [] as Array<{
-      type: 'image' | 'video'
+  const [input, setInput] = useState('');
+  const [isChatLoading, setIsChatLoading] = useState(false);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+
+  // 处理消息数据，添加 attachments 属性
+  const enhancedMessages = messages.map(msg => {
+    // 尝试解析工具调用结果
+    let attachments: Array<{
+      type: 'image' | 'video' | 'file'
       url: string
       metadata?: any
-    }>
-  }))
+    }> = []
 
-  const [isChatLoading, setIsChatLoading] = useState(false)
+    // 1. 首先检查是否有 experimental_attachments（来自工具调用）
+    // if (msg.experimental_attachments && Array.isArray(msg.experimental_attachments)) {
+    //   attachments = msg.experimental_attachments.map((attachment: any) => ({
+    //     type: attachment.type as 'image' | 'video' | 'file',
+    //     url: attachment.url,
+    //     metadata: attachment.metadata || {},
+    //   }))
+    // }
+    // 2. 如果没有 experimental_attachments，则从 parts 中提取
+    // else if (msg.parts && Array.isArray(msg.parts)) {
+    if (msg.parts && Array.isArray(msg.parts)) {
+      attachments = msg.parts
+        .filter((part: any): part is { type: 'image' | 'file' } =>
+          part.type === 'image' || part.type === 'file'
+        )
+        .map((part: any) => {
+          if (part.type === 'image') {
+            return {
+              type: 'image' as const,
+              url: part.image || part.url,
+              metadata: {
+                mediaType: part.mediaType,
+                ...part.metadata,
+              },
+            }
+          } else if (part.type === 'file') {
+            return {
+              type: 'file' as const,
+              url: part.data || part.url,
+              metadata: {
+                filename: part.filename,
+                mediaType: part.mediaType,
+                ...part.metadata,
+              },
+            }
+          }
+          return null
+        })
+        .filter(Boolean) as Array<{
+          type: 'image' | 'video' | 'file'
+          url: string
+          metadata?: any
+        }>
+    }
+
+    return {
+      ...msg,
+      attachments,
+    }
+  })
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  // 处理输入变化
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setInput(e.target.value);
+  };
+
+  // 处理文件选择
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || [])
+    setSelectedFiles(prev => [...prev, ...files])
+  }
+
+  // 移除已选择的文件
+  const removeFile = (index: number) => {
+    setSelectedFiles(prev => prev.filter((_, i) => i !== index))
+  }
+
+  // 处理表单提交
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!input.trim() && selectedFiles.length === 0) return;
+
+    setIsChatLoading(true);
+    try {
+      // 准备文件
+      const fileParts = selectedFiles.map(file => ({
+        type: 'file' as const,
+        mediaType: file.type,
+        url: URL.createObjectURL(file), // 创建本地 Data URL
+        filename: file.name,
+      }))
+
+      // 发送消息，包含文本和文件
+      await sendMessage({
+        text: input,
+        files: fileParts
+      });
+
+      setInput('');
+      setSelectedFiles([]);
+    } catch (error) {
+      console.error('Error sending message:', error);
+    } finally {
+      setIsChatLoading(false);
+    }
+  };
 
   // 滚动到底部
   const scrollToBottom = () => {
@@ -151,58 +250,15 @@ export default function MultimodalChat() {
                 <div className="text-sm font-medium mb-1">
                   {message.role === 'user' ? '您' : 'AI助手'}
                 </div>
-                <div className="whitespace-pre-wrap">{message.content}</div>
+                <div className="whitespace-pre-wrap">
+                  {message.parts?.find(part => part.type === 'text')?.text || ''}
+                </div>
 
                 {/* 处理附件 */}
                 {message.attachments && message.attachments.length > 0 && (
                   <div className="mt-3 space-y-2">
                     {message.attachments.map((attachment, idx) => (
-                      <div key={idx} className="border rounded-lg overflow-hidden">
-                        {attachment.type === 'image' ? (
-                          <div className="relative group">
-                            <img
-                              src={attachment.url}
-                              alt="Generated"
-                              className="w-full max-w-md cursor-pointer hover:opacity-90 transition-opacity"
-                              onClick={() => handleImageClick(attachment.url)}
-                            />
-                            <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-black bg-opacity-50 rounded p-1 flex gap-1">
-                              <button
-                                onClick={() => handleCopyImage(attachment.url)}
-                                className="text-white hover:bg-gray-700 rounded p-1"
-                                title="复制图片"
-                              >
-                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                                </svg>
-                              </button>
-                              <button
-                                onClick={() => handleDownloadImage(attachment.url)}
-                                className="text-white hover:bg-gray-700 rounded p-1"
-                                title="下载图片"
-                              >
-                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                                </svg>
-                              </button>
-                            </div>
-                            {attachment.metadata && (
-                              <div className="p-2 bg-gray-100 dark:bg-gray-700 text-xs text-gray-600 dark:text-gray-400">
-                                尺寸: {attachment.metadata.width}x{attachment.metadata.height} |
-                                格式: {attachment.metadata.format}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <video
-                            src={attachment.url}
-                            controls
-                            className="w-full max-w-md"
-                          >
-                            您的浏览器不支持视频播放。
-                          </video>
-                        )}
-                      </div>
+                      <AttachmentCard key={idx} attachment={attachment} />
                     ))}
                   </div>
                 )}
@@ -211,7 +267,7 @@ export default function MultimodalChat() {
           ))}
 
           {/* 加载状态 */}
-          {isLoading && (
+          {status === 'streaming' && (
             <div className="flex justify-start">
               <div className="bg-white dark:bg-gray-800 rounded-lg px-4 py-3 shadow-md">
                 <div className="flex items-center space-x-2">
@@ -237,6 +293,24 @@ export default function MultimodalChat() {
             </div>
           )}
 
+          {/* 错误恢复选项 */}
+          {error && (
+            <div className="flex justify-center space-x-2 mt-2">
+              <button
+                onClick={clearError}
+                className="text-sm text-blue-500 hover:text-blue-700"
+              >
+                清除错误
+              </button>
+              <button
+                onClick={(e) => { e.preventDefault(); resumeStream(); }}
+                className="text-sm text-green-500 hover:text-green-700"
+              >
+                恢复对话
+              </button>
+            </div>
+          )}
+
           {/* 滚动锚点 */}
           <div ref={messagesEndRef} />
         </div>
@@ -246,18 +320,63 @@ export default function MultimodalChat() {
       <footer className="bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 p-4">
         <div className="max-w-4xl mx-auto">
           <form onSubmit={handleSubmit} className="flex space-x-2">
-            <input
-              ref={inputRef}
-              type="text"
-              value={input}
-              onChange={handleInputChange}
-              placeholder="输入消息..."
-              className="flex-1 border border-gray-300 dark:border-gray-600 rounded-lg px-4 py-2 bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              disabled={isLoading}
-            />
+            <div className="flex-1 space-y-2">
+              {/* 已选择的文件预览 */}
+              {selectedFiles.length > 0 && (
+                <div className="flex flex-wrap gap-2 p-2 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                  {selectedFiles.map((file, index) => (
+                    <div key={index} className="flex items-center gap-2 bg-white dark:bg-gray-600 px-3 py-1 rounded-full text-sm">
+                      <span className="truncate max-w-[150px]">{file.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeFile(index)}
+                        className="text-red-500 hover:text-red-700"
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* 文件输入 */}
+              <div className="flex space-x-2">
+                <label className="flex-shrink-0">
+                  <input
+                    type="file"
+                    multiple
+                    onChange={handleFileChange}
+                    className="hidden"
+                    id="file-upload"
+                    disabled={status === 'streaming' || isChatLoading}
+                  />
+                  <label
+                    htmlFor="file-upload"
+                    className="flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-600 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                    </svg>
+                    附加文件
+                  </label>
+                </label>
+
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={input}
+                  onChange={handleInputChange}
+                  placeholder="输入消息..."
+                  className="flex-1 border border-gray-300 dark:border-gray-600 rounded-lg px-4 py-2 bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  disabled={status === 'streaming' || isChatLoading}
+                />
+              </div>
+            </div>
             <button
               type="submit"
-              disabled={!input.trim() || isLoading}
+              disabled={!input.trim() && selectedFiles.length === 0 || status === 'streaming' || isChatLoading}
               className="bg-blue-500 text-white px-6 py-2 rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center space-x-2"
             >
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
