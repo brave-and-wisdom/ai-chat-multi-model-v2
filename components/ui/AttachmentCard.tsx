@@ -135,7 +135,7 @@ export default function AttachmentCard({ attachment }: AttachmentCardProps) {
       <video
         src={attachment.url}
         controls
-        className="w-full max-w-md"
+        className="w-full max-w-md bg-black"
       >
         您的浏览器不支持视频播放。
       </video>

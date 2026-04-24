@@ -136,7 +136,9 @@ ${prompt}
             // 从响应中提取图片URL
             // GLM API 返回格式: { data: [{ url: '...' }] }
             if (data.data && Array.isArray(data.data) && data.data.length > 0 && data.data[0].url) {
-              imageUrl = data.data[0].url
+              const rawImageUrl = data.data[0].url
+              // 使用代理后端绕过 CORS
+              imageUrl = `/api/image-proxy?url=${encodeURIComponent(rawImageUrl)}`
               thumbnailUrl = imageUrl
             }
 
@@ -264,7 +266,8 @@ ${prompt}
               throw new Error('未获取到任务ID')
             }
 
-            const pollUrl = `${glmVideoBaseUrl}/${taskId}`
+            // GLM API 查询接口：async-result/{id}
+            const pollUrl = `https://open.bigmodel.cn/api/paas/v4/async-result/${taskId}`
             let videoData: any = null
             let attempts = 0
             const maxAttempts = 60 // 最多轮询60次，约5分钟
@@ -282,11 +285,11 @@ ${prompt}
               }
 
               videoData = await pollResponse.json()
+              console.log('[Video Polling] Task status:', videoData.task_status)
 
-              if (videoData.status === 'COMPLETED' || videoData.status === 'SUCCESS') {
+              // 检查是否有 video_result（任务完成）
+              if (videoData.video_result && videoData.video_result.length > 0) {
                 break
-              } else if (videoData.status === 'FAILED') {
-                throw new Error('视频生成任务失败')
               }
 
               // 等待5秒后再次轮询
@@ -294,8 +297,8 @@ ${prompt}
               attempts++
             }
 
-            if (attempts >= maxAttempts) {
-              throw new Error('视频生成超时')
+            if (attempts >= maxAttempts || !videoData?.video_result?.length) {
+              throw new Error('视频生成超时或无结果')
             }
 
             console.log('GLM API final response:', videoData)
@@ -303,8 +306,9 @@ ${prompt}
             // 从结果中提取视频URL
             if (videoData.video_result && videoData.video_result.length > 0) {
               const result = videoData.video_result[0]
-              videoUrl = result.url || ''
-              thumbnailUrl = result.cover_image_url || ''
+              // 使用代理绕过 CORS
+              videoUrl = `/api/image-proxy?url=${encodeURIComponent(result.url || '')}&type=video`
+              thumbnailUrl = result.cover_image_url ? `/api/image-proxy?url=${encodeURIComponent(result.cover_image_url)}&type=image` : ''
               previewUrl = videoUrl
             }
 
