@@ -24,6 +24,9 @@ export default function MultimodalChat() {
   const [isChatLoading, setIsChatLoading] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
 
+  console.log('当前消息数量:', messages.length); 
+
+
   // 处理消息数据，添加 attachments 属性
   const enhancedMessages = messages.map(msg => {
     // 调试：打印消息结构
@@ -82,26 +85,50 @@ export default function MultimodalChat() {
       if (normalAttachments.length > 0) {
         attachments = normalAttachments
       } else {
-        // 如果没有普通附件，检查工具调用结果
-        const toolResultParts = (msg.parts.filter((part) => part.type === 'tool-result') as any[])
-        for (const toolResult of toolResultParts) {
-          const result = toolResult.result
-          if (result) {
-            // 检查 generateImage 工具结果
-            if (result.imageUrl) {
+        // 检查工具调用结果 (tool-call 类型，如 tool-generateImage)
+        const toolCallParts = msg.parts.filter((part: any) =>
+          part.type?.startsWith('tool-') && part.type !== 'tool-result'
+        ) as any[]
+        for (const toolCall of toolCallParts) {
+          const output = toolCall.output
+          if (output) {
+            if (output.imageUrl) {
               attachments.push({
                 type: 'image',
-                url: result.imageUrl,
-                metadata: result.metadata || {},
+                url: output.imageUrl,
+                metadata: output.metadata || {},
               })
             }
-            // 检查 generateVideo 工具结果
-            if (result.videoUrl) {
+            if (output.videoUrl) {
               attachments.push({
                 type: 'video',
-                url: result.videoUrl,
-                metadata: result.metadata || {},
+                url: output.videoUrl,
+                metadata: output.metadata || {},
               })
+            }
+          }
+        }
+
+        // 如果没有找到，再检查 tool-result 类型
+        if (attachments.length === 0) {
+          const toolResultParts = (msg.parts.filter((part) => part.type === 'tool-result') as any[])
+          for (const toolResult of toolResultParts) {
+            const result = toolResult.result
+            if (result) {
+              if (result.imageUrl) {
+                attachments.push({
+                  type: 'image',
+                  url: result.imageUrl,
+                  metadata: result.metadata || {},
+                })
+              }
+              if (result.videoUrl) {
+                attachments.push({
+                  type: 'video',
+                  url: result.videoUrl,
+                  metadata: result.metadata || {},
+                })
+              }
             }
           }
         }
