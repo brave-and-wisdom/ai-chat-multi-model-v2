@@ -9,7 +9,8 @@ const deepseek = createOpenAI({
 })
 
 // GLM API 配置
-const glmApiBaseUrl = 'https://open.bigmodel.cn/api/paas/v4/chat/completions'
+const glmVideoBaseUrl = 'https://open.bigmodel.cn/api/paas/v4/videos/generations'
+const glmImageBaseUrl = 'https://open.bigmodel.cn/api/paas/v4/images/generations'
 const glmApiKey = process.env.GLM_API_KEY || 'demo-key'
 
 
@@ -112,7 +113,7 @@ ${prompt}
 
           try {
             // 使用 fetch 直接调用 GLM-Image API
-            const response = await fetch(glmApiBaseUrl, {
+            const response = await fetch(glmImageBaseUrl, {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
@@ -120,15 +121,8 @@ ${prompt}
               },
               body: JSON.stringify({
                 model: 'glm-image',
-                messages: [
-                  {
-                    role: 'user',
-                    content: imagePrompt
-                  }
-                ],
-                max_tokens: 1000,
-                temperature: 0.7,
-                stream: false
+                prompt: imagePrompt,
+                size: '1024x1024'
               })
             })
 
@@ -140,31 +134,13 @@ ${prompt}
             console.log('GLM API response:', data)
 
             // 从响应中提取图片URL
-            if (data.choices && data.choices[0] && data.choices[0].message) {
-              console.log('图片生成结果:', data.choices[0].message.content)
-              const content = data.choices[0].message.content
-
-              // 如果 content 是数组，取第一个元素的 url
-              if (Array.isArray(content) && content[0] && content[0].url) {
-                imageUrl = content[0].url
-                thumbnailUrl = imageUrl
-              }
-              // 如果 content 是字符串，尝试从中提取 URL
-              else if (typeof content === 'string') {
-                const urlMatch = content.match(/https:\/\/[^\s"'\]]+/)
-                if (urlMatch) {
-                  imageUrl = urlMatch[0]
-                  thumbnailUrl = imageUrl
-                }
-              }
-              // 如果 content 是对象且包含 url 属性
-              else if (typeof content === 'object' && content.url) {
-                imageUrl = content.url
-                thumbnailUrl = imageUrl
-              }
+            // GLM API 返回格式: { data: [{ url: '...' }] }
+            if (data.data && Array.isArray(data.data) && data.data.length > 0 && data.data[0].url) {
+              imageUrl = data.data[0].url
+              thumbnailUrl = imageUrl
             }
 
-            // 如果没有获取到图片URL，返回一个模拟的URL（用于演示）
+            // 兜底
             if (!imageUrl) {
               imageUrl = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(prompt)}`
               thumbnailUrl = imageUrl
@@ -211,9 +187,10 @@ ${prompt}
 - 用户想要生成动画或实拍视频
 
 注意事项：
-- 生成的视频时长通常为5-30秒
-- 支持多种视频类型：动画、实拍、混合等
-- 如果用户没有指定类型，默认使用动画类型`,
+- 生成的视频时长为5秒
+- 支持多种风格：anime（动画）、realistic（写实）、3d（3D）
+- 支持多种宽高比：16:9、9:16、1:1
+- 如果用户没有指定风格，默认使用动画风格`,
 
       inputSchema: z.object({
         prompt: z.string()
@@ -221,56 +198,56 @@ ${prompt}
           .min(1, '请提供视频描述')
           .max(500, '视频描述不能超过500个字符'),
 
-        duration: z.enum(['5', '10', '15', '30'])
+        duration: z.number()
           .optional()
-          .default('10')
-          .describe('视频时长（秒），可选值：5、10、15、30'),
+          .default(5)
+          .describe('视频时长（秒），可选值：5'),
 
-        type: z.enum(['animation', 'live-action', 'mixed'])
+        style: z.enum(['anime', 'realistic', '3d'])
           .optional()
-          .default('animation')
-          .describe('视频类型：animation（动画）、live-action（实拍）、mixed（混合）'),
+          .default('anime')
+          .describe('视频风格：anime（动画）、realistic（写实）、3d（3D）'),
+
+        aspect_ratio: z.enum(['16:9', '9:16', '1:1'])
+          .optional()
+          .default('16:9')
+          .describe('视频宽高比：16:9、9:16、1:1'),
+
+        size: z.enum(['1920x1080', '1080x1920', '1080x1080'])
+          .optional()
+          .default('1920x1080')
+          .describe('视频尺寸：1920x1080、1080x1920、1080x1080'),
+
+        movement_amplitude: z.enum(['auto', 'small', 'medium', 'large'])
+          .optional()
+          .default('auto')
+          .describe('运动幅度：auto（自动）、small（小）、medium（中）、large（大）'),
       }),
 
-      execute: async ({ prompt, duration, type }) => {
+      execute: async ({ prompt, duration, style, aspect_ratio, size, movement_amplitude }) => {
         try {
-          // 使用 fetch 直接调用 GLM API 生成视频描述
-          console.log('生成视频:', prompt, duration, type)
+          console.log('生成视频:', prompt, duration, style, aspect_ratio, size, movement_amplitude)
 
-          // 构建视频生成的提示词
-          const videoPrompt = `请根据以下描述生成一个视频内容：
-${prompt}
-
-要求：
-- 时长：${duration}秒
-- 类型：${type}
-- 高质量内容
-- 清晰的主题`
-
-          // 定义变量用于存储视频URL
           let videoUrl = ''
           let thumbnailUrl = ''
           let previewUrl = ''
 
           try {
-            // 使用 fetch 直接调用 GLM API
-            const response = await fetch(glmApiBaseUrl, {
+            // 提交视频生成任务
+            const response = await fetch(glmVideoBaseUrl, {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${glmApiKey}`
               },
               body: JSON.stringify({
-                model: 'glm-4v', // 使用支持视频生成的模型
-                messages: [
-                  {
-                    role: 'user',
-                    content: videoPrompt
-                  }
-                ],
-                max_tokens: 1000,
-                temperature: 0.7,
-                stream: false
+                model: 'viduq1-text',
+                style: style || 'anime',
+                prompt: prompt,
+                duration: duration || 5,
+                aspect_ratio: aspect_ratio || '16:9',
+                size: size || '1920x1080',
+                movement_amplitude: movement_amplitude || 'auto'
               })
             })
 
@@ -279,38 +256,66 @@ ${prompt}
             }
 
             const data = await response.json()
+            console.log('GLM API initial response:', data)
 
-            // 从响应中解析视频URL
-            if (data.choices && data.choices[0] && data.choices[0].message) {
-              const content = data.choices[0].message.content
-
-              // 尝试解析视频URL
-              if (typeof content === 'string') {
-                const urlMatch = content.match(/https:\/\/[^\s"'\]]+/)
-                if (urlMatch) {
-                  videoUrl = urlMatch[0]
-                  previewUrl = videoUrl
-                }
-              }
-
-              // 如果 content 是对象，尝试提取视频相关信息
-              if (typeof content === 'object') {
-                videoUrl = content.videoUrl || content.url || ''
-                thumbnailUrl = content.thumbnailUrl || `https://via.placeholder.com/640x360?text=Video+Thumbnail`
-                previewUrl = content.previewUrl || videoUrl
-              }
+            // 获取任务ID，轮询等待结果
+            const taskId = data.id
+            if (!taskId) {
+              throw new Error('未获取到任务ID')
             }
 
-            // 如果没有获取到视频URL，返回默认的占位符
+            const pollUrl = `${glmVideoBaseUrl}/${taskId}`
+            let videoData: any = null
+            let attempts = 0
+            const maxAttempts = 60 // 最多轮询60次，约5分钟
+
+            while (attempts < maxAttempts) {
+              const pollResponse = await fetch(pollUrl, {
+                method: 'GET',
+                headers: {
+                  'Authorization': `Bearer ${glmApiKey}`
+                }
+              })
+
+              if (!pollResponse.ok) {
+                throw new Error(`GLM API poll failed: ${pollResponse.status}`)
+              }
+
+              videoData = await pollResponse.json()
+
+              if (videoData.status === 'COMPLETED' || videoData.status === 'SUCCESS') {
+                break
+              } else if (videoData.status === 'FAILED') {
+                throw new Error('视频生成任务失败')
+              }
+
+              // 等待5秒后再次轮询
+              await new Promise(resolve => setTimeout(resolve, 5000))
+              attempts++
+            }
+
+            if (attempts >= maxAttempts) {
+              throw new Error('视频生成超时')
+            }
+
+            console.log('GLM API final response:', videoData)
+
+            // 从结果中提取视频URL
+            if (videoData.video_result && videoData.video_result.length > 0) {
+              const result = videoData.video_result[0]
+              videoUrl = result.url || ''
+              thumbnailUrl = result.cover_image_url || ''
+              previewUrl = videoUrl
+            }
+
             if (!videoUrl) {
-              videoUrl = `https://sample-videos.com/zip/10/mp4/Sample${duration || '10'}.mp4`
+              videoUrl = `https://sample-videos.com/zip/10/mp4/Sample${duration || '5'}.mp4`
               thumbnailUrl = `https://via.placeholder.com/640x360?text=Video+Thumbnail`
               previewUrl = videoUrl
             }
           } catch (error) {
             console.error('GLM API error:', error)
-            // 回退方案
-            videoUrl = `https://sample-videos.com/zip/10/mp4/Sample${duration || '10'}.mp4`
+            videoUrl = `https://sample-videos.com/zip/10/mp4/Sample${duration || '5'}.mp4`
             thumbnailUrl = `https://via.placeholder.com/640x360?text=Video+Thumbnail`
             previewUrl = videoUrl
           }
@@ -320,9 +325,9 @@ ${prompt}
             thumbnailUrl: thumbnailUrl,
             previewUrl: previewUrl,
             metadata: {
-              width: 1920,
-              height: 1080,
-              duration: parseInt(duration || '10'),
+              width: parseInt((size || '1920x1080').split('x')[0]),
+              height: parseInt((size || '1920x1080').split('x')[1]),
+              duration: duration || 5,
               format: 'mp4',
               size: 5000000,
               generationTime: 30000,
